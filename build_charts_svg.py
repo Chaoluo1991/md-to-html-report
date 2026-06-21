@@ -210,25 +210,45 @@ def svg_country_bars():
 
 
 def insert_charts():
-    """Insert SVG charts at landmark headings in the HTML."""
+    """Insert SVG charts at landmark headings in the HTML (main content only)."""
     with open(HTML_PATH, 'r', encoding='utf-8') as f:
         html = f.read()
-    
+
+    # Split HTML: only search for headings inside #main content area
+    main_start = html.find('<div id="main">')
+    if main_start < 0:
+        print('ERROR: Cannot find #main div')
+        return
+
+    prefix = html[:main_start]
+    main_content = html[main_start:]
+
+    # Find the end of main (before closing body scripts)
+    main_end = main_content.rfind('</div>\n<script>')
+    if main_end < 0:
+        main_end = len(main_content)
+    main_body = main_content[:main_end]
+    suffix = main_content[main_end:]
+
     charts_to_insert = [
         (svg_gap_chart, '供给缺口图'),
         (svg_cost_curve, '成本曲线图'),
         (svg_country_bars, '七国产量图'),
     ]
-    
-    # Find all H1 and H2 headings in the HTML
-    headings = re.findall(r'<(h[12])[^>]*>(.+?)</h[12]>', html)
-    # Each is (tag, text_content)
-    
+
+    # Find H1/H2 headings ONLY in main_body (not sidebar)
+    headings = re.findall(r'<(h[12])[^>]*>(.+?)</h[12]>', main_body)
+
+    # Skip the cover page H1 (contains "深度研究")
+    def _is_cover(h_text):
+        return '深度研究' in h_text
+
     inserted = set()
     for chart_gen, label in charts_to_insert:
         for tag, text in headings:
+            if _is_cover(text):
+                continue
             if label == '供给缺口图' and ('供给' in text or '供需' in text):
-                # Match: any heading about supply/demand
                 pass
             elif label == '成本曲线图' and ('成本' in text or 'C1' in text or '曲线' in text):
                 pass
@@ -236,31 +256,34 @@ def insert_charts():
                 pass
             else:
                 continue
-            
+
             pattern = '<' + tag + '[^>]*>' + re.escape(text) + '</' + tag + '>'
-            if re.search(pattern, html):
+            if re.search(pattern, main_body):
                 chart_html = chart_gen()
-                html = re.sub(pattern, lambda m: m.group(0) + '\n' + chart_html, html, count=1)
+                main_body = re.sub(pattern, lambda m: m.group(0) + '\n' + chart_html, main_body, count=1)
                 inserted.add(label)
                 print(f'  [{label}] inserted after: <{tag}>{text}</{tag}>')
                 break
-    
+
     missing = [l for g, l in charts_to_insert if l not in inserted]
     if missing:
         print(f'  WARNING: {len(missing)} charts not inserted: {missing}')
         # Fallback: insert missing charts after the report cover
         for chart_gen, label in charts_to_insert:
             if label in missing:
-                cover_end = html.find('</div>', html.find('report-cover'))
+                cover_end = main_body.find('</div>', main_body.find('report-cover'))
                 if cover_end > 0:
                     chart_html = chart_gen()
-                    html = html[:cover_end+6] + '\n' + chart_html + html[cover_end+6:]
+                    main_body = main_body[:cover_end+6] + '\n' + chart_html + main_body[cover_end+6:]
                     print(f'  [{label}] fallback: inserted after cover')
                     inserted.add(label)
-    
+
+    # Reassemble
+    html = prefix + main_body + suffix
+
     with open(HTML_PATH, 'w', encoding='utf-8') as f:
         f.write(html)
-    
+
     svg_count = html.count('<svg')
     print(f'  Charts: {svg_count} SVGs, {os.path.getsize(HTML_PATH):,} bytes')
 
